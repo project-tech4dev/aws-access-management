@@ -455,7 +455,7 @@ Outputs: `target_account_ids`, `target_account_count`, `permission_set_arns`,
 |---|---|---|
 | `account_assignments` | required | See [Assigning permission sets](#assigning-permission-sets). |
 | `delegations` | required | See [Delegations](#delegations). |
-| `github_orgs` | required | GitHub organizations allowed to use the GitHub OIDC provider. Case-sensitive. |
+| `github_orgs` | required | GitHub organizations allowed to use the GitHub OIDC provider, as `<org>` or `<org>@<org-id>`. Case-sensitive. With the ID (`gh api orgs/<org> --jq .id`), repositories with immutable OIDC subjects are allowed too. |
 | `execution_role_name` | `OrganizationAccountAccessRole` | Role the fan-out scripts assume in each account. |
 | `platform_roles` | the two EKS roles | See [Platform roles](#platform-roles). |
 | `trusted_external_account_ids` | none | Accounts outside the org that may still assume roles here. |
@@ -611,7 +611,8 @@ management account.
 - **`github-oidc-trusted-orgs`.** Users write their CI roles' trust policies,
   and IAM can't check what a trust policy says. This RCP denies
   `sts:AssumeRoleWithWebIdentity` with a GitHub token unless its `sub` matches
-  `repo:<org>/*` for an org in `github_orgs`, so even a role that trusts every
+  `repo:<org>/*`, or `repo:<org>@<org-id>/*` for an entry written as
+  `<org>@<org-id>`, for an org in `github_orgs`, so even a role that trusts every
   repository only works from those orgs. Other web-identity federation is not
   affected. See [Known limitations](#known-limitations).
 - **`sts-assumerole-org-only`.** Users also control their roles' trust towards
@@ -716,11 +717,10 @@ repository can't match.
 
 ### Known limitations
 
-- **GitHub immutable OIDC subjects.** Newer GitHub repositories issue tokens
-  with `sub` = `repo:<org>@<org-id>/<repo>@<repo-id>:…`. The
-  `github-oidc-trusted-orgs` RCP only matches `repo:<org>/…`, so workflows in
-  such repositories are denied in member accounts. A GitHub org that customizes
-  its `sub` claim format is blocked the same way.
+- **Customized OIDC subjects.** The `github-oidc-trusted-orgs` RCP matches
+  `repo:<org>/…` and, for entries written as `<org>@<org-id>`, the immutable
+  `repo:<org>@<org-id>/…`. A GitHub org that customizes its `sub` claim format
+  in any other way is denied in member accounts.
 - **The plan isn't visible in CI.** Review the full diff locally.
 - **Org owners** can change the repository's rulesets and environment; GitHub
   offers no way to prevent that.
@@ -913,9 +913,9 @@ immutable subjects, `repo:<org>@<org-id>/<repo>@<repo-id>:…`, instead of
 gh api repos/<github-org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
 ```
 
-Use that prefix in `sub`. Immutable subjects are currently blocked by the
-GitHub guardrail (see [Known limitations](#known-limitations)); ask the
-platform team if your repository uses them.
+Use that prefix in `sub`. The GitHub guardrail allows immutable subjects only
+for orgs listed with their ID in `github_orgs`; if your role is denied even
+though its trust policy matches, ask the platform team.
 
 To deploy to ECS from the workflow:
 

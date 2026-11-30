@@ -54,7 +54,9 @@ delegations = {
 # }
 
 # REQUIRED. GitHub orgs whose Actions workflows may use the GitHub OIDC provider (case-sensitive).
-github_orgs = ["<your-github-org>"]
+# "<org>@<org-id>" also allows repositories with immutable OIDC subjects
+# (gh api orgs/<org> --jq .id).
+github_orgs = ["<your-github-org>@<org-id>"]
 
 # Optional. AWS accounts outside the org that may assume roles here (vendor
 # integrations). All other outside callers are denied sts:AssumeRole by an RCP.

@@ -268,11 +268,14 @@ data "aws_iam_policy_document" "github_oidc_rcp" {
       values   = ["false"]
     }
 
-    # Case-sensitive: must match the org name exactly as GitHub puts it in `sub`.
+    # Case-sensitive. "<org>@<id>" also allows immutable subjects (repo:<org>@<id>/...).
     condition {
       test     = "StringNotLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [for org in var.github_orgs : "repo:${org}/*"]
+      values = flatten([for org in var.github_orgs : concat(
+        ["repo:${split("@", org)[0]}/*"],
+        strcontains(org, "@") ? ["repo:${org}/*"] : []
+      )])
     }
   }
 }
