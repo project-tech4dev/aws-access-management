@@ -209,12 +209,17 @@ variable "platform_roles" {
 }
 
 variable "github_orgs" {
-  description = "GitHub organizations whose Actions workflows may assume roles via the GitHub OIDC provider. Enforced by an RCP on the target OUs and accounts. Case-sensitive, exactly as the org name appears in GitHub."
+  description = "GitHub organizations whose Actions workflows may assume roles via the GitHub OIDC provider, as \"<org>\" or \"<org>@<org-id>\" (the ID also allows immutable OIDC subjects). Enforced by an RCP on the target OUs and accounts. Case-sensitive, exactly as the org name appears in GitHub."
   type        = list(string)
 
   validation {
     condition     = length(var.github_orgs) > 0
     error_message = "github_orgs must list at least one org, or the RCP would block all GitHub OIDC role assumption."
+  }
+
+  validation {
+    condition     = alltrue([for org in var.github_orgs : can(regex("^[A-Za-z0-9][A-Za-z0-9-]*(@[0-9]+)?$", org))])
+    error_message = "Each github_orgs entry must be \"<org>\" or \"<org>@<numeric org ID>\" (gh api orgs/<org> --jq .id)."
   }
 }
 
