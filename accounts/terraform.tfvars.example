@@ -44,6 +44,14 @@ delegations = {
       platform-eks-node    = ["eks.amazonaws.com"]
     }
   }
+  # Terraform deploy roles for GitHub Actions; see the README, "The infra delegation".
+  infra = {
+    permission_sets     = ["PowerUserAccess"]
+    prefix              = "infra"
+    role_boundary_name  = "InfraDeployRoleBoundary"
+    creates_roles_for   = ["poweruser"]
+    github_environments = ["*-apply"]
+  }
 }
 
 # Platform roles (no boundary) created in every account. The default is the two

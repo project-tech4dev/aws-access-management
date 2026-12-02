@@ -362,6 +362,77 @@ resource "aws_organizations_policy_attachment" "sts_org_only" {
 }
 
 # ---------------------------------------------------------------------------
+# Roles of a delegation with github_environments (e.g. infra- deploy roles) may
+# only be assumed by GitHub Actions jobs from var.github_orgs that ran in a
+# matching environment. Holders write these roles' trust policies; this RCP
+# makes a careless one harmless. Created only if a delegation sets it.
+# ---------------------------------------------------------------------------
+
+locals {
+  github_environment_delegations = { for k, d in var.delegations : k => d if length(d.github_environments) > 0 }
+}
+
+data "aws_iam_policy_document" "github_environment_rcp" {
+  count = length(local.github_environment_delegations) > 0 ? 1 : 0
+
+  # No person, role, service or other account assumes these roles.
+  dynamic "statement" {
+    for_each = local.github_environment_delegations
+    content {
+      sid       = "DenyAssumeRole${title(replace(statement.key, "/[^0-9A-Za-z]/", ""))}"
+      effect    = "Deny"
+      actions   = ["sts:AssumeRole", "sts:AssumeRoleWithSAML"]
+      resources = ["arn:aws:iam::*:role/${statement.value.prefix}-*"]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+    }
+  }
+
+  # Web identity only with a GitHub token from a listed environment.
+  dynamic "statement" {
+    for_each = local.github_environment_delegations
+    content {
+      sid       = "DenyWebIdentity${title(replace(statement.key, "/[^0-9A-Za-z]/", ""))}OutsideEnvironments"
+      effect    = "Deny"
+      actions   = ["sts:AssumeRoleWithWebIdentity"]
+      resources = ["arn:aws:iam::*:role/${statement.value.prefix}-*"]
+      principals {
+        type        = "*"
+        identifiers = ["*"]
+      }
+      condition {
+        test     = "StringNotLike"
+        variable = "token.actions.githubusercontent.com:sub"
+        values = flatten([for org in var.github_orgs : [for env in statement.value.github_environments : concat(
+          ["repo:${split("@", org)[0]}/*:environment:${env}"],
+          strcontains(org, "@") ? ["repo:${org}/*:environment:${env}"] : []
+        )]])
+      }
+    }
+  }
+}
+
+resource "aws_organizations_policy" "github_environment" {
+  count = length(local.github_environment_delegations) > 0 ? 1 : 0
+
+  provider    = aws.org
+  name        = "github-environment-roles"
+  description = "Managed by Terraform (delegated-iam). Deploy roles only from GitHub Actions jobs in listed environments."
+  type        = "RESOURCE_CONTROL_POLICY"
+  content     = data.aws_iam_policy_document.github_environment_rcp[0].minified_json
+}
+
+resource "aws_organizations_policy_attachment" "github_environment" {
+  for_each = length(local.github_environment_delegations) > 0 ? local.rcp_target_ids : toset([])
+
+  provider  = aws.org
+  policy_id = aws_organizations_policy.github_environment[0].id
+  target_id = each.key
+}
+
+# ---------------------------------------------------------------------------
 # Attach each delegation policy to its permission sets, BY NAME.
 # depends_on guarantees the policies exist in the target accounts first, so the
 # permission set can resolve the reference when it provisions.

@@ -1,0 +1,90 @@
+${jsonencode({
+  Version = "2012-10-17"
+  Statement = [
+    # Deploy roles: holders create and manage them, but can't hand them to a
+    # service. Only GitHub Actions jobs assume them (see the RCP in main.tf).
+    {
+      Sid      = "CreateScopedRolesWithBoundary"
+      Effect   = "Allow"
+      Action   = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+      Resource = "arn:aws:iam::${account_id}:role/${prefix}-*"
+      Condition = {
+        StringEquals = {
+          "iam:PermissionsBoundary" = "arn:aws:iam::${account_id}:policy/${role_boundary_name}"
+        }
+      }
+    },
+    {
+      Sid    = "ManageScopedRoles"
+      Effect = "Allow"
+      Action = [
+        "iam:DeleteRole",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+      ]
+      Resource = "arn:aws:iam::${account_id}:role/${prefix}-*"
+    },
+    {
+      Sid    = "ManageScopedPolicies"
+      Effect = "Allow"
+      Action = [
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions",
+      ]
+      Resource = "arn:aws:iam::${account_id}:policy/${prefix}-*"
+    },
+    {
+      Sid    = "ReadOnlyIamForConsole"
+      Effect = "Allow"
+      Action = [
+        "iam:Get*",
+        "iam:List*",
+        "iam:GenerateServiceLastAccessedDetails",
+        "iam:SimulateCustomPolicy",
+        "iam:SimulatePrincipalPolicy",
+      ]
+      Resource = "*"
+    },
+    {
+      Sid      = "DenyPassingScopedRoles"
+      Effect   = "Deny"
+      Action   = "iam:PassRole"
+      Resource = "arn:aws:iam::${account_id}:role/${prefix}-*"
+    },
+    {
+      Sid      = "PreventBoundaryRemoval"
+      Effect   = "Deny"
+      Action   = "iam:DeleteRolePermissionsBoundary"
+      Resource = "arn:aws:iam::${account_id}:role/${prefix}-*"
+    },
+    # Every policy this configuration manages, not just this delegation's.
+    {
+      Sid    = "ProtectManagedPolicies"
+      Effect = "Deny"
+      Action = [
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+      ]
+      Resource = [for n in managed_policy_names : "arn:aws:iam::${account_id}:policy/${n}"]
+    },
+  ]
+})}
