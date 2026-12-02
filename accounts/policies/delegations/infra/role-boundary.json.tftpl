@@ -1,0 +1,202 @@
+${jsonencode({
+  Version = "2012-10-17"
+  Statement = concat(
+    [
+      # Build and run an application's infrastructure.
+      {
+        Sid    = "AllowInfrastructureServices"
+        Effect = "Allow"
+        Action = [
+          "ec2:*",
+          "elasticloadbalancing:*",
+          "application-autoscaling:*",
+          "ecs:*",
+          "ecr:*",
+          "rds:*",
+          "s3:*",
+          "dynamodb:*",
+          "sqs:*",
+          "sns:*",
+          "logs:*",
+          "cloudwatch:*",
+          "events:*",
+          "scheduler:*",
+          "ssm:*",
+          "secretsmanager:*",
+          "acm:*",
+        ]
+        Resource = "*"
+      },
+      # Use existing keys; no key creation or key policy changes.
+      {
+        Sid    = "AllowKmsUse"
+        Effect = "Allow"
+        Action = [
+          "kms:Decrypt",
+          "kms:Encrypt",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:DescribeKey",
+          "kms:List*",
+          "kms:Get*",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid       = "AllowKmsGrantsForAwsResources"
+        Effect    = "Allow"
+        Action    = "kms:CreateGrant"
+        Resource  = "*"
+        Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
+      },
+      {
+        Sid      = "AllowIamReads"
+        Effect   = "Allow"
+        Action   = ["iam:Get*", "iam:List*"]
+        Resource = "*"
+      },
+      {
+        Sid      = "AllowServiceLinkedRoles"
+        Effect   = "Allow"
+        Action   = "iam:CreateServiceLinkedRole"
+        Resource = "arn:aws:iam::${account_id}:role/aws-service-role/*"
+        Condition = {
+          StringEquals = {
+            "iam:AWSServiceName" = [
+              "ecs.amazonaws.com",
+              "elasticloadbalancing.amazonaws.com",
+              "ecs.application-autoscaling.amazonaws.com",
+              "rds.amazonaws.com",
+            ]
+          }
+        }
+      },
+    ],
+
+    # The application's roles: other delegations' roles, created only with
+    # that delegation's boundary, so nothing created is stronger than what
+    # people can create.
+    flatten([
+      for d in created_delegations : [
+        {
+          Sid      = "CreateRoles${title(replace(d.prefix, "/[^0-9A-Za-z]/", ""))}WithBoundary"
+          Effect   = "Allow"
+          Action   = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+          Resource = "arn:aws:iam::${account_id}:role/${d.prefix}-*"
+          Condition = {
+            StringEquals = {
+              "iam:PermissionsBoundary" = "arn:aws:iam::${account_id}:policy/${d.role_boundary_name}"
+            }
+          }
+        },
+        {
+          Sid    = "ManageRoles${title(replace(d.prefix, "/[^0-9A-Za-z]/", ""))}"
+          Effect = "Allow"
+          Action = [
+            "iam:DeleteRole",
+            "iam:AttachRolePolicy",
+            "iam:DetachRolePolicy",
+            "iam:PutRolePolicy",
+            "iam:DeleteRolePolicy",
+            "iam:UpdateRole",
+            "iam:UpdateRoleDescription",
+            "iam:UpdateAssumeRolePolicy",
+            "iam:TagRole",
+            "iam:UntagRole",
+          ]
+          Resource = "arn:aws:iam::${account_id}:role/${d.prefix}-*"
+        },
+        {
+          Sid    = "ManagePolicies${title(replace(d.prefix, "/[^0-9A-Za-z]/", ""))}"
+          Effect = "Allow"
+          Action = [
+            "iam:CreatePolicy",
+            "iam:CreatePolicyVersion",
+            "iam:DeletePolicy",
+            "iam:DeletePolicyVersion",
+            "iam:SetDefaultPolicyVersion",
+            "iam:TagPolicy",
+            "iam:UntagPolicy",
+          ]
+          Resource = "arn:aws:iam::${account_id}:policy/${d.prefix}-*"
+        },
+        {
+          Sid       = "PassRoles${title(replace(d.prefix, "/[^0-9A-Za-z]/", ""))}ToEcsTasks"
+          Effect    = "Allow"
+          Action    = "iam:PassRole"
+          Resource  = "arn:aws:iam::${account_id}:role/${d.prefix}-*"
+          Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+        },
+      ]
+    ]),
+
+    [
+      {
+        Sid         = "DenyPassRoleOutsideCreatedPrefixes"
+        Effect      = "Deny"
+        Action      = "iam:PassRole"
+        NotResource = length(created_delegations) > 0 ? [for d in created_delegations : "arn:aws:iam::${account_id}:role/${d.prefix}-*"] : ["arn:aws:iam::${account_id}:role/no-such-role"]
+      },
+      {
+        Sid    = "DenyIamWritesOutsideCreatedPrefixes"
+        Effect = "Deny"
+        Action = [
+          "iam:Add*",
+          "iam:Attach*",
+          "iam:Change*",
+          "iam:Create*",
+          "iam:Deactivate*",
+          "iam:Delete*",
+          "iam:Detach*",
+          "iam:Enable*",
+          "iam:Put*",
+          "iam:Remove*",
+          "iam:Reset*",
+          "iam:Resync*",
+          "iam:Set*",
+          "iam:Tag*",
+          "iam:Untag*",
+          "iam:Update*",
+          "iam:Upload*",
+        ]
+        NotResource = concat(
+          flatten([for d in created_delegations : [
+            "arn:aws:iam::${account_id}:role/${d.prefix}-*",
+            "arn:aws:iam::${account_id}:policy/${d.prefix}-*",
+          ]]),
+          ["arn:aws:iam::${account_id}:role/aws-service-role/*"],
+        )
+      },
+      {
+        Sid      = "DenyBoundaryRemoval"
+        Effect   = "Deny"
+        Action   = "iam:DeleteRolePermissionsBoundary"
+        Resource = "*"
+      },
+      # Sharing data or joining networks with other accounts.
+      {
+        Sid    = "DenyCrossAccountSharing"
+        Effect = "Deny"
+        Action = [
+          "ec2:ModifySnapshotAttribute",
+          "ec2:ModifyImageAttribute",
+          "ec2:CreateVpcPeeringConnection",
+          "ec2:AcceptVpcPeeringConnection",
+          "ec2:CreateTransitGatewayVpcAttachment",
+          "ec2:AcceptTransitGatewayVpcAttachment",
+          "ec2:CreateVpnConnection",
+          "ec2:CreateCustomerGateway",
+          "rds:ModifyDBSnapshotAttribute",
+          "rds:ModifyDBClusterSnapshotAttribute",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "DenyOrgAndAccountChanges"
+        Effect   = "Deny"
+        Action   = ["organizations:*", "account:*"]
+        Resource = "*"
+      },
+    ],
+  )
+})}

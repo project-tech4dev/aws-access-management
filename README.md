@@ -23,8 +23,9 @@ Wherever a delegation's permission set is assigned, it also sets up:
 - **GitHub Actions OIDC provider** in every account, so teams can give their
   workflows AWS access without long-lived keys.
 - **Guardrails** (resource control policies on those OUs and accounts): only approved GitHub
-  organizations can use the GitHub OIDC provider, and roles can't be assumed
-  from AWS accounts outside the organization.
+  organizations can use the GitHub OIDC provider, roles can't be assumed
+  from AWS accounts outside the organization, and Terraform deploy roles
+  (`infra-`) can only be assumed by approved GitHub Actions deploy jobs.
 
 Changes are made by pull request. A GitHub Actions workflow plans every pull
 request and, after merge and an approver's sign-off, applies the change.
@@ -441,6 +442,7 @@ provider are never deleted automatically.
 | `terraform_data.github_oidc` | Runs `scripts/apply-github-oidc.sh`: creates the GitHub Actions OIDC provider in every account. |
 | `aws_organizations_policy.github_oidc` + attachments | RCP `github-oidc-trusted-orgs` (see [Guardrails](#guardrails)). |
 | `aws_organizations_policy.sts_org_only` + attachments | RCP `sts-assumerole-org-only` (see [Guardrails](#guardrails)). |
+| `aws_organizations_policy.github_environment` + attachments | RCP `github-environment-roles`, only if a delegation sets `github_environments` (see [Guardrails](#guardrails)). |
 | `aws_ssoadmin_account_assignment.this["<permission set>/<GROUP\|USER>:<name>/<account>"]` | One Identity Center assignment per permission set, principal and account (see [Assigning permission sets](#assigning-permission-sets)). |
 
 "Every account" above means every account a delegation's permission set is
@@ -514,6 +516,13 @@ delegations = {
                               "events.amazonaws.com", "scheduler.amazonaws.com"]
     platform_roles         = { platform-eks-cluster = ["eks.amazonaws.com"], platform-eks-node = ["eks.amazonaws.com"] }
   }
+  infra = {
+    permission_sets     = ["PowerUserAccess"]
+    prefix              = "infra"
+    role_boundary_name  = "InfraDeployRoleBoundary"
+    creates_roles_for   = ["poweruser"]
+    github_environments = ["*-apply"]
+  }
 }
 ```
 
@@ -521,6 +530,14 @@ delegations = {
 - `platform_roles`: platform roles users may pass, and to which services.
 - `permission_set_boundary_name`: default `permission-set-boundary-<key>`; used
   only if that template exists.
+- `creates_roles_for`: other delegations whose roles this delegation's roles
+  may create, each with that delegation's boundary. The templates get them as
+  `created_delegations`.
+- `github_environments`: GitHub environment names or patterns. If set, the
+  `github-environment-roles` RCP lets only GitHub Actions jobs from
+  `github_orgs` that ran in a matching environment assume this delegation's
+  roles; every other way of assuming them is denied (see
+  [Guardrails](#guardrails)).
 
 To give a permission set more than one prefix and boundary, list it in more
 than one delegation. A permission set can have only one permission-set
@@ -541,6 +558,7 @@ JSON at plan time. Variables available to every template:
 | `all_platform_roles`, `all_prefixes` | Across all platform roles / delegations. |
 | `managed_policy_names` | Every policy this configuration creates. Protect them all, not just your own. |
 | `execution_role_name` | The fan-out role, for templates that protect it. |
+| `created_delegations` | `[{prefix, role_boundary_name}]` for each `creates_roles_for` entry. |
 
 A template with loops or optional statements is easiest to write as
 `${jsonencode({ ... })}`, like `poweruser/delegation.json.tftpl`. A static one
@@ -563,6 +581,8 @@ another's resources:
 - a managed policy name, platform role name or `execution_role_name` that starts with any `<prefix>-`;
 - duplicate policy names across delegations;
 - a `platform_roles` entry that isn't in `var.platform_roles`;
+- a `creates_roles_for` entry that isn't another delegation, or a
+  `github_environments` entry of `*` alone;
 - malformed keys or prefixes, or a delegation with no permission sets;
 - a rendered policy over the 6,144-character managed policy limit (checked at plan).
 
@@ -575,6 +595,27 @@ another's resources:
 | Users can pass | `app-*` roles to EC2, ECS tasks, EKS Pod Identity, EventBridge and EventBridge Scheduler; the platform EKS roles to EKS |
 | Roles they create can use | S3, DynamoDB, SQS, SNS, CloudWatch, CloudWatch Logs, SSM (including Session Manager), ECS, ECR; `secretsmanager:GetSecretValue`, `kms:Decrypt`, `kms:GenerateDataKey`; `events:InvokeApiDestination` and `events:PutEvents` in the same account; passing `app-*` roles to ECS tasks |
 | Users can't | Remove a boundary, change the boundary or delegation policies, change roles outside `app-*`, create IAM users or OIDC providers |
+
+### The `infra` delegation
+
+Terraform deploy roles for GitHub Actions. An `app-` role can't build
+networks, load balancers or IAM roles, and widening `PowerUserRoleBoundary`
+would widen every application's roles. Deploy roles get their own prefix, so
+none of the rules for `app-` roles apply to them.
+
+| | |
+|---|---|
+| Permission set | `PowerUserAccess` (alongside `poweruser`) |
+| Users can create | Roles and policies named `infra-*`; roles only with `InfraDeployRoleBoundary` |
+| Users can pass | Nothing: `infra-*` roles can't be passed to any service, so they can't end up on an EC2 instance, ECS task or other compute |
+| Who can assume them | Only GitHub Actions jobs from `github_orgs` that ran in an environment whose name ends in `-apply` (RCP `github-environment-roles`). No person, role, service or other account. |
+| Roles they create can use | EC2 (including VPCs, subnets, gateways and security groups), Elastic Load Balancing, Application Auto Scaling, ECS, ECR, RDS, S3, DynamoDB, SQS, SNS, CloudWatch, CloudWatch Logs, EventBridge, EventBridge Scheduler, SSM, Secrets Manager, ACM; existing KMS keys (no key creation); IAM reads; service-linked roles for ECS, ELB, Application Auto Scaling and RDS |
+| …and in IAM | Create and manage `app-*` roles and policies, only with `PowerUserRoleBoundary`, and pass `app-*` roles to ECS tasks. Nothing else in IAM: no `infra-*` roles, no removing boundaries. |
+| Roles they create can't | Share snapshots or images, peer VPCs or attach them to transit gateways or VPNs, change Organizations or accounts |
+
+The account is the only thing that limits *whose* resources a deploy role can
+change. Use it only in accounts that belong to one project: in a shared
+account, a deploy role can change every project's networks.
 
 ### Platform roles
 
@@ -604,9 +645,10 @@ under the boundary, that trust this one. It is never deleted automatically.
 
 ### Guardrails
 
-Two resource control policies (RCPs), attached to each OU and account a
+Resource control policies (RCPs), attached to each OU and account a
 delegation's permission set is assigned to. RCPs never apply to the
-management account.
+management account. Each target can have at most five RCPs, including
+`RCPFullAWSAccess`; this configuration uses up to three.
 
 - **`github-oidc-trusted-orgs`.** Users write their CI roles' trust policies,
   and IAM can't check what a trust policy says. This RCP denies
@@ -620,6 +662,16 @@ management account.
   `SetSourceIdentity`) unless the caller is in the organization, is an AWS
   service, or is in `trusted_external_account_ids`. Web-identity and SAML
   federation are not affected.
+- **`github-environment-roles`**, only if a delegation sets
+  `github_environments` (the `infra` delegation does). Users write the trust
+  policies of these roles too, so a careless one could let a person, an
+  application or a pull request run use a deploy role. This RCP denies
+  `sts:AssumeRole` and `sts:AssumeRoleWithSAML` on the delegation's roles
+  outright, and `sts:AssumeRoleWithWebIdentity` unless the GitHub token's `sub`
+  is `repo:<org>/*:environment:<pattern>` (or the immutable
+  `repo:<org>@<org-id>/…` form) for an org in `github_orgs` and a pattern in
+  `github_environments`. A pull request's token says `:pull_request`, never
+  `:environment:`, so it never matches.
 
 ### `bootstrap/state-bucket/`
 
@@ -722,6 +774,10 @@ repository can't match.
   `repo:<org>@<org-id>/…`. A GitHub org that customizes its `sub` claim format
   in any other way is denied in member accounts.
 - **The plan isn't visible in CI.** Review the full diff locally.
+- **AWS can't see GitHub's environment settings.** The
+  `github-environment-roles` RCP checks the environment's *name*. Whether that
+  environment requires a reviewer and allows only `main` is up to each
+  repository's admins; see the developer guide.
 - **Org owners** can change the repository's rulesets and environment; GitHub
   offers no way to prevent that.
 - **Team members can use the plan role** by editing the workflow in a pull
@@ -772,7 +828,7 @@ apply; the new resource is then only created.
 ## Developer guide
 
 This section is for users of the `PowerUserAccess` permission set (the
-`poweruser` delegation). Copy it to your internal docs as needed.
+`poweruser` and `infra` delegations). Copy it to your internal docs as needed.
 
 The names below are this deployment's values: prefix `app-`, boundary
 `PowerUserRoleBoundary`, EKS roles `platform-eks-cluster` and
@@ -929,3 +985,42 @@ To deploy to ECS from the workflow:
 The workflow can then push images to ECR, register task definitions and update
 the ECS service. It can pass `app-` roles only to ECS tasks. AWS denies all
 other `iam:PassRole` requests.
+
+### Terraform deploy roles (`infra-`)
+
+Use an `infra-` role when a workflow runs `terraform apply` for your
+application's infrastructure: VPCs, subnets, security groups, load balancers,
+ECS services, RDS and the application's `app-` roles. Keep `terraform plan` on
+an ordinary `app-` role with read-only permissions.
+
+Use deploy roles only in an account that holds your project alone. A deploy
+role can change everything in its account, including other projects'
+resources in a shared account.
+
+1. **In GitHub**, create an environment for each deploy target (repository
+   Settings → Environments). Its name must end in `-apply`, for example
+   `staging-apply`. Under **Required reviewers**, list the people who must
+   approve each deploy, and turn on **Prevent self-review**. Under
+   **Deployment branches**, allow only `main`.
+2. **In the workflow**, run `terraform apply` in a job with
+   `environment: staging-apply`. GitHub pauses the job until a reviewer
+   approves it.
+3. **In AWS**, create the role. The name must start with `infra-`, for example
+   `infra-<repo>-staging-deploy`. Attach the permissions boundary
+   `arn:aws:iam::<account-id>:policy/InfraDeployRoleBoundary`.
+4. Use the trust policy
+   [`github-actions-deploy-trust-policy.json`](examples/github-actions-deploy-trust-policy.json).
+   Replace `<account-id>`, `<github-org>`, `<repo>` and `<environment>`, using
+   your repository's subject prefix (see [GitHub Actions](#github-actions)).
+5. Attach a permissions policy with what your Terraform needs. The policy name
+   must start with `infra-`. IAM Access Analyzer can generate one from a
+   CloudTrail trail of a run.
+
+AWS refuses an `infra-` role to anything except a GitHub Actions job that ran
+in an environment ending in `-apply`, whatever the trust policy says. You can't
+assume it yourself, attach it to an EC2 instance or ECS task, or use it from a
+pull request.
+
+Roles that your Terraform creates must start with `app-` and carry
+`PowerUserRoleBoundary`, as if you created them yourself. The deploy role can
+pass them only to ECS tasks.

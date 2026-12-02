@@ -14,6 +14,7 @@
 #   all_prefixes          every delegation's prefix
 #   managed_policy_names  every policy name this configuration manages
 #   execution_role_name   var.execution_role_name
+#   created_delegations   [{prefix, role_boundary_name}] for each creates_roles_for entry
 # ---------------------------------------------------------------------------
 
 locals {
@@ -48,6 +49,10 @@ locals {
       all_prefixes         = sort([for x in values(var.delegations) : x.prefix])
       managed_policy_names = local.managed_policy_names
       execution_role_name  = var.execution_role_name
+      created_delegations = [for x in d.creates_roles_for : {
+        prefix             = var.delegations[x].prefix
+        role_boundary_name = var.delegations[x].role_boundary_name
+      }]
     }
   }
 

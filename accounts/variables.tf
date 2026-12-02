@@ -91,6 +91,12 @@ variable "delegations" {
       permission_set_boundary_name  Default "permission-set-boundary-<key>". Used only if the template exists.
       pass_to_services              Services prefixed roles may be passed to.
       platform_roles                Platform role name => services holders may pass it to.
+      creates_roles_for             Other delegations whose roles this delegation's roles may
+                                    create, with that delegation's boundary (template variable
+                                    created_delegations).
+      github_environments           If set, an RCP lets only GitHub Actions jobs from github_orgs
+                                    whose environment matches one of these patterns assume
+                                    this delegation's roles; every other way is denied.
   EOT
   type = map(object({
     permission_sets              = list(string)
@@ -100,7 +106,23 @@ variable "delegations" {
     permission_set_boundary_name = optional(string)
     pass_to_services             = optional(list(string), [])
     platform_roles               = optional(map(list(string)), {})
+    creates_roles_for            = optional(list(string), [])
+    github_environments          = optional(list(string), [])
   }))
+
+  validation {
+    condition = alltrue(flatten([
+      for k, d in var.delegations : [for x in d.creates_roles_for : x != k && contains(keys(var.delegations), x)]
+    ]))
+    error_message = "Every creates_roles_for entry must be another delegation's key."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for d in values(var.delegations) : [for e in d.github_environments : can(regex("^[A-Za-z0-9*?._-]+$", e)) && e != "*"]
+    ]))
+    error_message = "github_environments entries must be environment names or patterns (letters, digits, . _ - * ?), not \"*\" alone."
+  }
 
   validation {
     condition     = length(var.delegations) > 0
