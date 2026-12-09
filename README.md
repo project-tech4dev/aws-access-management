@@ -850,7 +850,7 @@ Your roles can only use these services: S3, DynamoDB, SQS, SNS, CloudWatch,
 CloudWatch Logs, SSM (including Session Manager), ECS and ECR. They also have
 `secretsmanager:GetSecretValue`, `kms:Decrypt` and `kms:GenerateDataKey`,
 read-only access to VPC networking (`ec2:Describe*` for VPCs, subnets, route
-tables, network ACLs, security groups and internet gateways), Application Auto
+tables, network ACLs, security groups and their rules, and internet gateways), Application Auto
 Scaling targets and policies, and secret resource policies, and
 can be EventBridge target roles (`events:InvokeApiDestination` and
 `events:PutEvents` in the account). AWS denies all other actions, even if you
