@@ -610,7 +610,7 @@ none of the rules for `app-` roles apply to them.
 | Users can pass | Nothing: `infra-*` roles can't be passed to any service, so they can't end up on an EC2 instance, ECS task or other compute |
 | Who can assume them | Only GitHub Actions jobs from `github_orgs` that ran in an environment whose name ends in `-apply` (RCP `github-environment-roles`). No person, role, service or other account. |
 | Roles they create can use | EC2 (including VPCs, subnets, gateways and security groups), Elastic Load Balancing, Application Auto Scaling, ECS, ECR, RDS, S3, DynamoDB, SQS, SNS, CloudWatch, CloudWatch Logs, EventBridge, EventBridge Scheduler, SSM, Secrets Manager, ACM; existing KMS keys (no key creation); IAM reads; service-linked roles for ECS, ELB, Application Auto Scaling and RDS |
-| …and in IAM | Create and manage `app-*` roles and policies, only with `PowerUserRoleBoundary`, and pass `app-*` roles to ECS tasks. Nothing else in IAM: no `infra-*` roles, no removing boundaries. |
+| …and in IAM | Create and manage `app-*` roles and policies, only with `PowerUserRoleBoundary`, and pass `app-*` roles to ECS tasks and EC2. Nothing else in IAM: no `infra-*` roles, no removing boundaries. |
 | Roles they create can't | Share snapshots or images, peer VPCs or attach them to transit gateways or VPNs, change Organizations or accounts |
 
 The account is the only thing that limits *whose* resources a deploy role can
@@ -850,12 +850,18 @@ Your roles can only use these services: S3, DynamoDB, SQS, SNS, CloudWatch,
 CloudWatch Logs, SSM (including Session Manager), ECS and ECR. They also have
 `secretsmanager:GetSecretValue`, `kms:Decrypt` and `kms:GenerateDataKey`,
 read-only access to VPC networking (`ec2:Describe*` for VPCs, subnets, route
-tables, network ACLs, security groups and their rules, and internet gateways), Application Auto
+tables, network ACLs, security groups and their rules, internet gateways,
+availability zones, prefix lists, network interfaces and VPC endpoints), EC2
+instances (`ec2:Describe*` for instances and their attributes, instance types,
+instance profile associations, volumes, images, key pairs and tags), RDS
+(`rds:Describe*` for DB instances, subnet groups, parameter groups, engine
+versions and snapshots, and `rds:ListTagsForResource`), Application Auto
 Scaling targets and policies, and secret resource policies, and
 can be EventBridge target roles (`events:InvokeApiDestination` and
 `events:PutEvents` in the account). AWS denies all other actions, even if you
-attach a policy that allows them. Your roles cannot do IAM actions, with one
-exception: they can pass `app-` roles to ECS tasks. If you need another
+attach a policy that allows them. Your roles cannot change IAM: they can only
+read roles and instance profiles (`iam:GetRole`, `iam:GetInstanceProfile`) and
+pass `app-` roles to ECS tasks. If you need another
 service, ask the platform team.
 
 You yourself can pass `app-` roles to EC2, ECS tasks, EKS Pod Identity,
@@ -1023,4 +1029,4 @@ pull request.
 
 Roles that your Terraform creates must start with `app-` and carry
 `PowerUserRoleBoundary`, as if you created them yourself. The deploy role can
-pass them only to ECS tasks.
+pass them only to ECS tasks and EC2 instances.

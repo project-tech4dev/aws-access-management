@@ -121,11 +121,15 @@ ${jsonencode({
           Resource = "arn:aws:iam::${account_id}:policy/${d.prefix}-*"
         },
         {
-          Sid       = "PassRoles${title(replace(d.prefix, "/[^0-9A-Za-z]/", ""))}ToEcsTasks"
-          Effect    = "Allow"
-          Action    = "iam:PassRole"
-          Resource  = "arn:aws:iam::${account_id}:role/${d.prefix}-*"
-          Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+          Sid      = "PassRoles${title(replace(d.prefix, "/[^0-9A-Za-z]/", ""))}ToEcsTasksAndEc2"
+          Effect   = "Allow"
+          Action   = "iam:PassRole"
+          Resource = "arn:aws:iam::${account_id}:role/${d.prefix}-*"
+          Condition = {
+            StringEquals = {
+              "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "ec2.amazonaws.com"]
+            }
+          }
         },
       ]
     ]),
