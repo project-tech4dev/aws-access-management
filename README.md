@@ -853,7 +853,8 @@ read-only access to VPC networking (`ec2:Describe*` for VPCs, subnets, route
 tables, network ACLs, security groups and their rules, internet gateways,
 availability zones, prefix lists, network interfaces and VPC endpoints), EC2
 instances (`ec2:Describe*` for instances and their attributes, instance types,
-instance profile associations, volumes, images, key pairs and tags), RDS
+instance profile associations, volumes, images, key pairs, tags and Elastic IP
+addresses), RDS
 (`rds:Describe*` for DB instances, subnet groups, parameter groups, engine
 versions and snapshots, and `rds:ListTagsForResource`), Application Auto
 Scaling targets and policies, and secret resource policies, and
